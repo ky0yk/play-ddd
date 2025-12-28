@@ -83,3 +83,9 @@ export const toReservationHold = (
   sku: reservation.sku,
   holdQuantity: reservation.quantity - reservation.committedQuantity,
 });
+
+// 在庫ホールドとして有効かどうか（期限切れの場合はホールドしない）
+export const isHoldActive = (reservation: Reservation, now: Date): boolean => {
+  if (!reservation.holdUntil) return true;
+  return new Date(reservation.holdUntil) > now;
+};

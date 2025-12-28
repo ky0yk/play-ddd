@@ -1,7 +1,11 @@
 import { okAsync, ResultAsync } from "neverthrow";
 
 import type { ReservationRequest } from "../domain/reservation";
-import { toReservation, toReservationHold } from "../domain/reservation/model";
+import {
+  toReservation,
+  toReservationHold,
+  isHoldActive,
+} from "../domain/reservation/model";
 import type { Context } from "../context";
 import { AvailabilityInput, verifyAvailability } from "../domain/inventory";
 
@@ -17,12 +21,15 @@ const fetchAvailability =
     ]).map(([inventory, heldReservations]) => ({
       request,
       inventory,
-      holds: heldReservations.map(toReservationHold),
+      // 期限切れの予約は可用在庫算出から除外する
+      holds: heldReservations
+        .filter((r) => isHoldActive(r, ctx.clock.now()))
+        .map(toReservationHold),
     }));
 
 /**
  * 在庫予約ユースケース:
- * 注文を受け取り、在庫が確保できる場合は予約を作成し保存する
+ * リクエストを受け取り、在庫が確保できる場合は予約を作成し保存する
  */
 export const reserveInventory = (
   ctx: Context,
