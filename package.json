@@ -1,0 +1,13 @@
+{
+  "name": "play-ddd",
+  "private": true,
+  "packageManager": "pnpm@8.8.0",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "bootstrap": "pnpm -w install",
+    "build": "pnpm -r run build",
+    "test": "pnpm -r run test"
+  }
+}
