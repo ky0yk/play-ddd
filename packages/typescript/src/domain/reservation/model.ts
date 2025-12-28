@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "neverthrow";
+import { Context } from "../../context";
 
 export enum ReservationStatus {
   Active = "active",
@@ -40,12 +41,6 @@ export type ReservationRequest = {
   quantity: number;
 };
 
-export type ReservationFactoryDeps = {
-  now: () => Date;
-  generateId: () => string;
-  ttlSeconds: number;
-};
-
 export const validateReservationRequest = (
   order: ReservationRequest
 ): Result<ReservationRequest, Error> => {
@@ -56,27 +51,30 @@ export const validateReservationRequest = (
   return ok(order);
 };
 
-export const toReservation = (
-  order: ReservationRequest,
-  deps: ReservationFactoryDeps
-): Result<Reservation, Error> => {
-  const { now, generateId, ttlSeconds } = deps;
+type ReservationContext = Pick<Context, "clock" | "idGenerator">;
 
-  return validateReservationRequest(order).map((valid) => {
-    const issuedAt = now();
-    return {
-      reservationId: generateId(),
-      orderId: valid.orderId,
-      lineId: valid.lineId,
-      sku: valid.sku,
-      quantity: valid.quantity,
-      status: ReservationStatus.Active,
-      holdUntil: computeHoldUntil(issuedAt, ttlSeconds),
-      allocatedWarehouse: null,
-      committedQuantity: 0,
-    } satisfies Reservation;
-  });
-};
+export const toReservation =
+  (ctx: ReservationContext) =>
+  (order: ReservationRequest): Result<Reservation, Error> => {
+    const { clock, idGenerator } = ctx;
+
+    return validateReservationRequest(order).map((valid) => {
+      const issuedAt = clock.now();
+      const id = idGenerator.generate();
+
+      return {
+        reservationId: id,
+        orderId: valid.orderId,
+        lineId: valid.lineId,
+        sku: valid.sku,
+        quantity: valid.quantity,
+        status: ReservationStatus.Active,
+        holdUntil: computeHoldUntil(issuedAt, TTL_SECONDS),
+        allocatedWarehouse: null,
+        committedQuantity: 0,
+      } satisfies Reservation;
+    });
+  };
 
 export const toReservationHold = (
   reservation: Reservation
