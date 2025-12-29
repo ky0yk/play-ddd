@@ -6,6 +6,11 @@ import {
   TTL_SECONDS,
   type Reservation,
 } from "../domain/reservation/model";
+import type {
+  ReservationError,
+  ReservationRequestInvalidError,
+  InsufficientInventoryError,
+} from "../domain/errors";
 import type { InventorySnapshot } from "../domain/inventory/model";
 import {
   createTestContext,
@@ -15,16 +20,16 @@ import {
 } from "./util/test-helper";
 
 describe("reserveInventory", () => {
-  describe("在庫が十分な場合", () => {
-    describe("予約がない場合", () => {
+  describe("正常系", () => {
+    describe("在庫が十分で予約がない場合", () => {
       const initialPhysical = 10;
       const requestedQuantity = 6;
       const issuedAt = new Date("2023-01-01T00:00:00Z");
+      let result!: Awaited<ReturnType<typeof reserveInventory>>;
       let reservation!: Reservation;
       let inventorySnapshot!: InventorySnapshot;
 
       beforeAll(async () => {
-        // given
         const ctx = createTestContext({
           inventory: { "SKU-A": initialPhysical },
           now: issuedAt,
@@ -37,10 +42,14 @@ describe("reserveInventory", () => {
           quantity: requestedQuantity,
         };
 
-        // when
-        await unwrapResult(reserveInventory(ctx, request));
+        result = await reserveInventory(ctx, request);
+        await unwrapResult(result);
         reservation = await getReservationOrFail(ctx, "reservation-1");
         inventorySnapshot = await getInventorySnapshot(ctx, "SKU-A");
+      });
+
+      it("成功結果を返す", () => {
+        expect(result.isOk()).toBe(true);
       });
 
       it("有効な予約を作成しホールド期限を設定する", () => {
@@ -63,24 +72,23 @@ describe("reserveInventory", () => {
       });
     });
 
-    describe("既存予約がある場合", () => {
+    describe("在庫が十分で既存予約がある場合", () => {
       const initialPhysical = 10;
       const existingReservationQuantity = 3;
       const requestedQuantity = 6;
       const issuedAt = new Date("2023-01-01T00:00:00Z");
 
+      let result!: Awaited<ReturnType<typeof reserveInventory>>;
       let newReservation!: Reservation;
       let inventorySnapshot!: InventorySnapshot;
 
       beforeAll(async () => {
-        // given
         const ctx = createTestContext({
           inventory: { "SKU-A": initialPhysical },
           now: issuedAt,
           id: "reservation-1",
         });
 
-        // 既存のアクティブ予約を保存
         const existingReservation: Reservation = {
           reservationId: "existing-reservation",
           orderId: "order-0",
@@ -94,7 +102,6 @@ describe("reserveInventory", () => {
         };
         await unwrapResult(ctx.reservationRepo.save(existingReservation));
 
-        // 新規リクエスト
         const request = {
           orderId: "order-1",
           lineId: "line-1",
@@ -102,10 +109,14 @@ describe("reserveInventory", () => {
           quantity: requestedQuantity,
         };
 
-        // when
-        await unwrapResult(reserveInventory(ctx, request));
+        result = await reserveInventory(ctx, request);
+        await unwrapResult(result);
         newReservation = await getReservationOrFail(ctx, "reservation-1");
         inventorySnapshot = await getInventorySnapshot(ctx, "SKU-A");
+      });
+
+      it("成功結果を返す", () => {
+        expect(result.isOk()).toBe(true);
       });
 
       it("既存予約があっても有効な予約を追加で作成する", () => {
@@ -118,7 +129,7 @@ describe("reserveInventory", () => {
       });
 
       it("可用在庫を有効予約の合計だけ差し引く（既存＋新規）", () => {
-        const existingHeld = existingReservationQuantity; // committed 0
+        const existingHeld = existingReservationQuantity;
         const newHeld =
           newReservation.quantity - newReservation.committedQuantity;
         const availableQuantity =
@@ -130,24 +141,23 @@ describe("reserveInventory", () => {
       });
     });
 
-    describe("期限切れ予約がある場合", () => {
+    describe("在庫が十分で期限切れ予約がある場合", () => {
       const initialPhysical = 6;
       const expiredReservationQuantity = 4;
       const requestedQuantity = 3;
       const issuedAt = new Date("2023-01-01T00:00:00Z");
 
+      let result!: Awaited<ReturnType<typeof reserveInventory>>;
       let newReservation!: Reservation;
       let inventorySnapshot!: InventorySnapshot;
 
       beforeAll(async () => {
-        // given
         const ctx = createTestContext({
           inventory: { "SKU-A": initialPhysical },
           now: issuedAt,
           id: "reservation-1",
         });
 
-        // 期限切れの予約（holdUntil 過去）を保存
         const expiredReservation: Reservation = {
           reservationId: "expired-reservation",
           orderId: "order-old",
@@ -168,10 +178,14 @@ describe("reserveInventory", () => {
           quantity: requestedQuantity,
         };
 
-        // when
-        await unwrapResult(reserveInventory(ctx, request));
+        result = await reserveInventory(ctx, request);
+        await unwrapResult(result);
         newReservation = await getReservationOrFail(ctx, "reservation-1");
         inventorySnapshot = await getInventorySnapshot(ctx, "SKU-A");
+      });
+
+      it("成功結果を返す", () => {
+        expect(result.isOk()).toBe(true);
       });
 
       it("期限切れがあっても有効な予約を作成する", () => {
@@ -189,6 +203,93 @@ describe("reserveInventory", () => {
         const availableQuantity = inventorySnapshot.physicalQuantity - newHeld;
         expect(inventorySnapshot.physicalQuantity).toBe(initialPhysical);
         expect(availableQuantity).toBe(initialPhysical - newHeld);
+      });
+    });
+  });
+
+  describe("異常系", () => {
+    describe("在庫が不足する場合", () => {
+      const initialPhysical = 5;
+      const requestedQuantity = 6;
+      const issuedAt = new Date("2023-01-01T00:00:00Z");
+      const reservationId = "reservation-1";
+
+      let result!: Awaited<ReturnType<typeof reserveInventory>>;
+      let savedReservation: Reservation | null = null;
+
+      beforeAll(async () => {
+        const ctx = createTestContext({
+          inventory: { "SKU-A": initialPhysical },
+          now: issuedAt,
+          id: reservationId,
+        });
+        const request = {
+          orderId: "order-1",
+          lineId: "line-1",
+          sku: "SKU-A",
+          quantity: requestedQuantity,
+        };
+
+        result = await reserveInventory(ctx, request);
+        savedReservation = await unwrapResult(
+          ctx.reservationRepo.findById(reservationId)
+        );
+      });
+
+      it("在庫不足エラーを返す", () => {
+        expect(result.isErr()).toBe(true);
+        const err = result._unsafeUnwrapErr() as ReservationError;
+        expect(err.type).toBe("reservation.insufficient_inventory");
+        if (err.type === "reservation.insufficient_inventory") {
+          expect(err.sku).toBe("SKU-A");
+          expect(err.requested).toBe(requestedQuantity);
+          expect(err.available).toBe(initialPhysical);
+        }
+      });
+
+      it("在庫不足の場合は予約を保存しない", () => {
+        expect(savedReservation).toBeNull();
+      });
+    });
+
+    describe("予約リクエストが不正な場合", () => {
+      const issuedAt = new Date("2023-01-01T00:00:00Z");
+      const ctx = createTestContext({
+        inventory: { "SKU-A": 10 },
+        now: issuedAt,
+        id: "reservation-1",
+      });
+
+      it("数量が0以下ならReservationRequestInvalidErrorを返す", async () => {
+        const request = {
+          orderId: "order-1",
+          lineId: "line-1",
+          sku: "SKU-A",
+          quantity: 0,
+        };
+        const result = await reserveInventory(ctx, request);
+        expect(result.isErr()).toBe(true);
+        const err = result._unsafeUnwrapErr() as ReservationError;
+        expect(err.type).toBe("reservation.invalid_request");
+        if (err.type === "reservation.invalid_request") {
+          expect(err.reason).toBe("quantity_non_positive");
+        }
+      });
+
+      it("SKUが空ならReservationRequestInvalidErrorを返す", async () => {
+        const request = {
+          orderId: "order-1",
+          lineId: "line-1",
+          sku: "",
+          quantity: 1,
+        };
+        const result = await reserveInventory(ctx, request);
+        expect(result.isErr()).toBe(true);
+        const err = result._unsafeUnwrapErr() as ReservationError;
+        expect(err.type).toBe("reservation.invalid_request");
+        if (err.type === "reservation.invalid_request") {
+          expect(err.reason).toBe("sku_missing");
+        }
       });
     });
   });

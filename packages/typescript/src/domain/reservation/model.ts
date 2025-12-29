@@ -1,5 +1,9 @@
 import { err, ok, type Result } from "neverthrow";
 import { Context } from "../../context";
+import {
+  makeReservationRequestInvalidError,
+  type ReservationRequestInvalidReason,
+} from "../errors";
 
 export enum ReservationStatus {
   Active = "active",
@@ -44,10 +48,12 @@ export type ReservationRequest = {
 export const validateReservationRequest = (
   order: ReservationRequest
 ): Result<ReservationRequest, Error> => {
-  if (!order.orderId || !order.lineId)
-    return err(new Error("orderId/lineId required"));
-  if (!order.sku) return err(new Error("sku required"));
-  if (order.quantity <= 0) return err(new Error("quantity must be > 0"));
+  const toErr = (reason: ReservationRequestInvalidReason) =>
+    err(makeReservationRequestInvalidError(reason));
+
+  if (!order.orderId || !order.lineId) return toErr("order_context_missing");
+  if (!order.sku) return toErr("sku_missing");
+  if (order.quantity <= 0) return toErr("quantity_non_positive");
   return ok(order);
 };
 

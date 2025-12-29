@@ -1,4 +1,4 @@
-import type { ResultAsync } from "neverthrow";
+import type { Result, ResultAsync } from "neverthrow";
 
 import type { Context } from "../../context";
 import { createInMemoryInventory } from "../../infrastructure/inventory-in-memory-repo";
@@ -29,8 +29,8 @@ export const createTestContext = (options: TestContextOptions = {}): Context => 
 };
 
 // ResultAsync を _unsafeUnwrap する簡易ヘルパー（テスト専用）
-export const unwrapResult = async <T>(
-  result: ResultAsync<T, Error>
+export const unwrapResult = async <T, E = unknown>(
+  result: ResultAsync<T, E> | Result<T, E>
 ): Promise<T> => (await result)._unsafeUnwrap();
 
 // レポジトリを通した取得をラップするヘルパー（テスト用）

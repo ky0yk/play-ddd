@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "neverthrow";
+import { makeInsufficientInventoryError } from "../errors";
 import type { ReservationRequest, ReservationHold } from "../reservation/model";
 import type { InventorySnapshot } from "./model";
 
@@ -32,5 +33,11 @@ export const verifyAvailability = (
   const snapshot = calculateAvailability(input);
   return snapshot.availableQuantity >= snapshot.request.quantity
     ? ok(snapshot)
-    : err(new Error("Insufficient inventory"));
+    : err(
+        makeInsufficientInventoryError(
+          snapshot.request.sku,
+          snapshot.request.quantity,
+          snapshot.availableQuantity
+        )
+      );
 };
